@@ -1,0 +1,74 @@
+name: CI / CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Tests & checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Django checks and tests
+        env:
+          DJANGO_DEBUG: '1'
+        run: |
+          python manage.py check
+          python manage.py makemigrations --check --dry-run
+          python manage.py test --noinput
+
+      - name: Production build checks
+        env:
+          DJANGO_DEBUG: '0'
+          DJANGO_SECRET_KEY: ci-only-not-a-real-secret-${{ github.run_id }}-0123456789abcdefghijklmnop
+          DJANGO_ALLOWED_HOSTS: CLIENT.eshaibani.com
+        run: |
+          python manage.py collectstatic --noinput
+          python manage.py check --deploy --fail-level ERROR
+
+  deploy:
+    name: Deploy to CLIENT.eshaibani.com
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://CLIENT.eshaibani.com
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    steps:
+      - name: Deploy over SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+        # The key only runs /usr/local/bin/CLIENT-deploy on the server (forced command); we pass the commit to ship.
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes "root@$DEPLOY_HOST" "$GITHUB_SHA"
+
+      - name: Smoke test
+        run: |
+          for path in / /en/ /robots.txt; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "https://CLIENT.eshaibani.com$path")
+            echo "$code $path"
+            [ "$code" = 200 ] || exit 1
+          done

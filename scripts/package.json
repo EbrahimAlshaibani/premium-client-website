@@ -1,0 +1,9 @@
+{
+  "name": "premium-client-website-scripts",
+  "private": true,
+  "type": "module",
+  "description": "QA scripts for the premium-client-website skill. Run `npm install` here once; it only fetches playwright-core and drives the locally installed Chrome (no browser download).",
+  "dependencies": {
+    "playwright-core": "1.49.1"
+  }
+}
